@@ -89,9 +89,8 @@ describe('MarketRepository', () => {
         _count: { _all: 2 },
         _sum: { remainingAmount: new Prisma.Decimal('0.5') },
       };
-      prisma.order.groupBy
-        .mockResolvedValueOnce([level, level, level])
-        .mockResolvedValueOnce([level]);
+      prisma.$queryRaw.mockResolvedValueOnce([{ total: 3n }]);
+      prisma.order.groupBy.mockResolvedValueOnce([level]);
       await expect(
         repository.findOrderBookLevels({ side, price, page: 2, pageSize: 1 }),
       ).resolves.toEqual({ levels: [level], totalItems: 3 });
@@ -106,16 +105,25 @@ describe('MarketRepository', () => {
         _sum: { remainingAmount: true },
         orderBy: [{ price: direction }],
       };
-      expect(prisma.order.groupBy).toHaveBeenNthCalledWith(1, baseArgs);
-      expect(prisma.order.groupBy).toHaveBeenNthCalledWith(2, {
+      expect(prisma.order.groupBy).toHaveBeenCalledTimes(1);
+      expect(prisma.order.groupBy).toHaveBeenCalledWith({
         ...baseArgs,
         skip: 1,
         take: 1,
       });
+      const [sql, sqlSide, priceFilter] = prisma.$queryRaw.mock.calls[0] as [
+        TemplateStringsArray,
+        OrderSide,
+        Prisma.Sql,
+      ];
+      expect(sql.join('')).toContain('COUNT(DISTINCT "price")');
+      expect(sqlSide).toBe(side);
+      expect(priceFilter.values).toEqual([price]);
     },
   );
 
   it('should list the order book without a price filter', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([{ total: 0n }]);
     prisma.order.groupBy.mockResolvedValue([]);
     await expect(
       repository.findOrderBookLevels({

@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { OrderSide, OrderStatus } from '@prisma/client';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -178,5 +179,100 @@ describeDatabase('Strict pagination contract (e2e)', () => {
         pageSize: '100',
       }).expect(400);
     });
+  });
+
+  it('counts distinct active prices with matching side and price filters', async () => {
+    const owner = await prisma.user.findUniqueOrThrow({
+      where: { username: 'pagination-owner' },
+    });
+    const orders = [
+      {
+        id: 'count-buy-open',
+        side: OrderSide.BUY,
+        status: OrderStatus.OPEN,
+        price: '13',
+        remainingAmount: '1',
+      },
+      {
+        id: 'count-buy-partial',
+        side: OrderSide.BUY,
+        status: OrderStatus.PARTIALLY_FILLED,
+        price: '13',
+        remainingAmount: '0.5',
+      },
+      {
+        id: 'count-buy-filled',
+        side: OrderSide.BUY,
+        status: OrderStatus.FILLED,
+        price: '14',
+        remainingAmount: '0',
+      },
+      {
+        id: 'count-sell-open',
+        side: OrderSide.SELL,
+        status: OrderStatus.OPEN,
+        price: '13',
+        remainingAmount: '1',
+      },
+    ];
+    await prisma.order.createMany({
+      data: orders.map((order) => ({
+        ...order,
+        userId: owner.id,
+        originalAmount: '1',
+      })),
+    });
+    try {
+      const getBook = (query: Record<string, string>) =>
+        request(app.getHttpServer())
+          .get('/market/order-book')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .query(query)
+          .expect(200);
+
+      const first = await getBook({ side: 'BUY', page: '1', pageSize: '1' });
+      expect(first.body).toEqual({
+        items: [
+          {
+            price: '13.00000000',
+            amount: '1.50000000',
+            orderCount: 2,
+            side: 'BUY',
+          },
+        ],
+        pagination: { page: 1, pageSize: 1, totalItems: 3, totalPages: 3 },
+      });
+      const filtered = await getBook({
+        side: 'BUY',
+        price: '13',
+        page: '2',
+        pageSize: '1',
+      });
+      expect(filtered.body).toEqual({
+        items: [],
+        pagination: { page: 2, pageSize: 1, totalItems: 1, totalPages: 1 },
+      });
+      const absent = await getBook({ side: 'BUY', price: '14' });
+      expect(absent.body).toEqual({
+        items: [],
+        pagination: { page: 1, pageSize: 25, totalItems: 0, totalPages: 0 },
+      });
+      const sell = await getBook({ side: 'SELL', price: '13' });
+      expect(sell.body).toEqual({
+        items: [
+          {
+            price: '13.00000000',
+            amount: '1.00000000',
+            orderCount: 1,
+            side: 'SELL',
+          },
+        ],
+        pagination: { page: 1, pageSize: 25, totalItems: 1, totalPages: 1 },
+      });
+    } finally {
+      await prisma.order.deleteMany({
+        where: { id: { in: orders.map((order) => order.id) } },
+      });
+    }
   });
 });
