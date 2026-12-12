@@ -85,11 +85,14 @@ export class MarketRepository {
         ? [{ price: 'desc' as const }]
         : [{ price: 'asc' as const }];
 
-    const [allLevels, levels] = await Promise.all([
-      this.prismaService.order.groupBy({
-        ...baseGroupByArgs,
-        orderBy,
-      }),
+    const [countRows, levels] = await Promise.all([
+      this.prismaService.$queryRaw<{ total: bigint }[]>`
+        SELECT COUNT(DISTINCT "price") AS "total"
+        FROM "orders"
+        WHERE "side" = ${query.side}::"OrderSide"
+          AND "status" IN ('OPEN', 'PARTIALLY_FILLED')
+          ${query.price ? Prisma.sql`AND "price" = ${query.price}` : Prisma.empty}
+      `,
       this.prismaService.order.groupBy({
         ...baseGroupByArgs,
         orderBy,
@@ -98,7 +101,7 @@ export class MarketRepository {
       }),
     ]);
 
-    return { levels, totalItems: allLevels.length };
+    return { levels, totalItems: Number(countRows[0].total) };
   }
 
   async findMatches(page: number, pageSize: number, id?: string) {
